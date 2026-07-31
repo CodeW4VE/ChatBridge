@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import json
 import os
 import re
 import tempfile
@@ -16,10 +18,12 @@ except ImportError:  # imgbb is optional now, see get_avatar_url
 BODY_URL = "https://mc-heads.net/body/{}"
 HEAD_URL = "https://mc-heads.net/head/{}/128"
 MOJANG_UUID_URL = "https://api.mojang.com/users/profiles/minecraft/{}"
+MOJANG_PROFILE_URL = "https://sessionserver.mojang.com/session/minecraft/profile/{}"
 # any name nobody can own (over 16 chars), used to learn what the default skin looks like
 _DEFAULT_SKIN_PROBE = "aaaaaaaaaaaaaaaaaa"
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 _uuid_cache = {}
+_texture_cache = {}
 _default_skin_digest = None
 
 
@@ -33,16 +37,46 @@ def _resolve_uuid(mc_name: str) -> Optional[str]:
     rate limits it) it quietly serves the default skin instead of an error. Asking
     it by uuid skips that lookup entirely.
     """
-    if mc_name not in _uuid_cache:
-        uuid = None
-        try:
-            response = requests.get(MOJANG_UUID_URL.format(mc_name), timeout=10)
-            if response.status_code == 200:
-                uuid = response.json().get('id')
-        except Exception:
-            pass
+    if mc_name in _uuid_cache:
+        return _uuid_cache[mc_name]
+    uuid = None
+    try:
+        response = requests.get(MOJANG_UUID_URL.format(mc_name), timeout=10)
+        if response.status_code == 200:
+            uuid = response.json().get('id')
+    except Exception:
+        pass
+    if uuid is not None:  # a failure is not worth remembering, Mojang may just be down
         _uuid_cache[mc_name] = uuid
-    return _uuid_cache[mc_name]
+    return uuid
+
+
+def _resolve_texture(uuid: str) -> Optional[str]:
+    """
+    Return the texture hash of the player's skin, or None if they have no custom skin
+    (or Mojang would not say).
+
+    Asking mc-heads by uuid is not enough: it caches uuid -> skin itself, and when that
+    cache holds the default skin for a player who does have one, it keeps serving Steve
+    with a 200 forever. Feeding it the texture hash straight from Mojang skips its
+    lookup entirely.
+    """
+    if uuid in _texture_cache:
+        return _texture_cache[uuid]
+    texture = None
+    try:
+        response = requests.get(MOJANG_PROFILE_URL.format(uuid), timeout=10)
+        if response.status_code == 200:
+            for prop in response.json().get('properties', []):
+                if prop.get('name') == 'textures':
+                    textures = json.loads(base64.b64decode(prop['value'])).get('textures', {})
+                    url = textures.get('SKIN', {}).get('url') or ''
+                    texture = url.rsplit('/', 1)[-1] or None
+    except Exception:
+        pass
+    if texture is not None:
+        _texture_cache[uuid] = texture
+    return texture
 
 
 def _is_default_skin(img_data: bytes) -> bool:
@@ -115,14 +149,21 @@ def get_avatar_url(mc_name, imgbb_key=None, avatar_dir=None, avatar_base_url=Non
 
     Returns None instead of raising, so the caller can fall back without dropping the
     message and without caching a broken url. It also returns None when the render came
-    back as the default skin without us knowing the player's uuid, since that means
-    mc-heads failed the name lookup rather than the player really using Steve.
+    back as the default skin and Mojang says the player does have one, since that means
+    mc-heads served us a placeholder rather than the player really using Steve.
     """
     try:
         uuid = _resolve_uuid(mc_name)
         img_data = _fetch(BODY_URL.format(uuid or mc_name))
-        if uuid is None and _is_default_skin(img_data):
-            return None
+        if _is_default_skin(img_data):
+            # mc-heads returns the default skin instead of an error when its own lookup
+            # fails, so retry through the texture hash before believing it
+            texture = _resolve_texture(uuid) if uuid else None
+            if texture is None:
+                return None
+            img_data = _fetch(BODY_URL.format(texture))
+            if _is_default_skin(img_data):
+                return None
         img = crop_bust(img_data)
         if avatar_dir and avatar_base_url:
             return _save_locally(img, mc_name, avatar_dir, avatar_base_url)
