@@ -6,6 +6,11 @@ from chatbridge.core.config import ClientConfig
 class DiscordConfig(ClientConfig):
 	bot_token: str = "your.bot.token.here"
 	webhook_url: str = "your.discord.server.webhook.url.here"
+	# Where the player bust shots are hosted. Either point these two at a directory your
+	# own web server exposes (recommended, no upload quota), or leave them empty and set
+	# imgbb_key instead. The free imgbb key is rate limited.
+	avatar_dir: str = ""
+	avatar_base_url: str = ""
 	imgbb_key: str = "your.imgbb.api.key.here"
 	send_join_as_player: bool = True
 	channels_for_command: List[int] = [

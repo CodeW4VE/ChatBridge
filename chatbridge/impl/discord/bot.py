@@ -13,7 +13,7 @@ from chatbridge.common import logger
 from chatbridge.core.network.protocol import ChatPayload
 from chatbridge.impl.discord import stored
 from chatbridge.impl.discord.config import DiscordConfig
-from chatbridge.impl.discord.createDiscordAvatar import get_avatar_url
+from chatbridge.impl.discord.createDiscordAvatar import get_avatar_url, get_fallback_avatar_url
 from chatbridge.impl.discord.helps import CommandHelpMessageAll, CommandHelpMessage, StatsCommandHelpMessage
 from chatbridge.impl.tis import bot_util
 
@@ -128,8 +128,15 @@ class DiscordBot(commands.Bot):
 							continue
 
 					if not mcName in stored.avatar_cache:
-						print('MC name "' + mcName + '" not saved, uploading new image')
-						stored.avatar_cache[mcName] = get_avatar_url(mcName, stored.config.imgbb_key)
+						print('MC name "' + mcName + '" not saved, making new avatar')
+						avatar_url = get_avatar_url(
+							mcName, stored.config.imgbb_key,
+							stored.config.avatar_dir, stored.config.avatar_base_url
+						)
+						# only cache it when it worked, a failed one is retried next time
+						if avatar_url is not None:
+							stored.avatar_cache[mcName] = avatar_url
+					avatar_url = stored.avatar_cache.get(mcName) or get_fallback_avatar_url(mcName)
 
 					customUsername = mcName + " [" + sender + "]"
 
@@ -138,7 +145,7 @@ class DiscordBot(commands.Bot):
 							await webhook.send(
 								content=_mc_emotes_to_discord(payload.message),
 								username=customUsername,
-								avatar_url=stored.avatar_cache[mcName]
+								avatar_url=avatar_url
 							)
 
 					#await channel_chat.send(self.format_message_text('[{}] {}'.format(sender, payload.formatted_str())))
