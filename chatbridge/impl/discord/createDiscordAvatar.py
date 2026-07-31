@@ -1,3 +1,4 @@
+import hashlib
 import os
 import re
 import tempfile
@@ -14,13 +15,51 @@ except ImportError:  # imgbb is optional now, see get_avatar_url
 
 BODY_URL = "https://mc-heads.net/body/{}"
 HEAD_URL = "https://mc-heads.net/head/{}/128"
+MOJANG_UUID_URL = "https://api.mojang.com/users/profiles/minecraft/{}"
+# any name nobody can own (over 16 chars), used to learn what the default skin looks like
+_DEFAULT_SKIN_PROBE = "aaaaaaaaaaaaaaaaaa"
 _SAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
+_uuid_cache = {}
+_default_skin_digest = None
+
+
+def _fetch(url) -> bytes:
+    return requests.get(url, timeout=15).content
+
+
+def _resolve_uuid(mc_name: str) -> Optional[str]:
+    """
+    mc-heads keeps its own name -> uuid cache, and when it fails to fill it (Mojang
+    rate limits it) it quietly serves the default skin instead of an error. Asking
+    it by uuid skips that lookup entirely.
+    """
+    if mc_name not in _uuid_cache:
+        uuid = None
+        try:
+            response = requests.get(MOJANG_UUID_URL.format(mc_name), timeout=10)
+            if response.status_code == 200:
+                uuid = response.json().get('id')
+        except Exception:
+            pass
+        _uuid_cache[mc_name] = uuid
+    return _uuid_cache[mc_name]
+
+
+def _is_default_skin(img_data: bytes) -> bool:
+    global _default_skin_digest
+    if _default_skin_digest is None:
+        try:
+            _default_skin_digest = hashlib.md5(_fetch(BODY_URL.format(_DEFAULT_SKIN_PROBE))).hexdigest()
+        except Exception:
+            return False
+    return hashlib.md5(img_data).hexdigest() == _default_skin_digest
 
 
 def create_image(skin_url) -> Image:
-    response = requests.get(skin_url, timeout=15)
-    img_data = response.content
+    return crop_bust(_fetch(skin_url))
 
+
+def crop_bust(img_data: bytes) -> Image:
     image = Image.open(BytesIO(img_data)) # should be size 180x432
 
     background_image = Image.new('RGBA', (240, 492), color=(0,0,0,0))
@@ -75,10 +114,16 @@ def get_avatar_url(mc_name, imgbb_key=None, avatar_dir=None, avatar_base_url=Non
         answering "Rate limit reached" no new player gets an avatar until it resets.
 
     Returns None instead of raising, so the caller can fall back without dropping the
-    message and without caching a broken url.
+    message and without caching a broken url. It also returns None when the render came
+    back as the default skin without us knowing the player's uuid, since that means
+    mc-heads failed the name lookup rather than the player really using Steve.
     """
     try:
-        img = create_image(BODY_URL.format(mc_name))
+        uuid = _resolve_uuid(mc_name)
+        img_data = _fetch(BODY_URL.format(uuid or mc_name))
+        if uuid is None and _is_default_skin(img_data):
+            return None
+        img = crop_bust(img_data)
         if avatar_dir and avatar_base_url:
             return _save_locally(img, mc_name, avatar_dir, avatar_base_url)
         if imgbb_key and imgbbpy is not None:
@@ -90,4 +135,4 @@ def get_avatar_url(mc_name, imgbb_key=None, avatar_dir=None, avatar_base_url=Non
 
 def get_fallback_avatar_url(mc_name) -> str:
     """Plain head render. Not the bust shot, but still a head and not a whole body."""
-    return HEAD_URL.format(mc_name)
+    return HEAD_URL.format(_resolve_uuid(mc_name) or mc_name)
