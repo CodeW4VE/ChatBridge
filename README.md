@@ -1,15 +1,16 @@
 # ChatBridge
 
-This is a fork from [TIS ChatBridge](https://github.com/TISUnion/ChatBridge), so for a generic use guide, refer to the original repository.
+A fork of [TIS ChatBridge](https://github.com/TISUnion/ChatBridge) in which Minecraft players appear in Discord with their own name and skin. For general use, see the original repository.
 
-## Changes implemented
-Makes messages sent from a Minecraft server appear as if they were sent by the Minecraft player inside the discord chatbridge channel:
+![Messages in Discord with the name and skin of each Minecraft player](docs/chatbridge_example.png)
 
-![chatbridge example](docs/chatbridge_example.png)
+## Changes
 
-The bot uses webhooks to appear as imaginary characters created automatically from a Minecraft IGN.
+### Players as themselves
 
-Next to the MC name, the ChatBridge client where the message was sent from appears between `[]`.
+Messages are sent through a webhook that takes the name and skin of the player.
+
+The server the message came from appears next to the name, between `[]`.
 
 ### Emote bridge (Discord custom emotes <-> Minecraft)
 Custom Discord emotes are translated both ways so they render on each side:
@@ -18,23 +19,27 @@ Custom Discord emotes are translated both ways so they render on each side:
 
 The emote table is loaded at startup from an `emote_map.json` placed in the bot's working directory. See `emote_map.example.json` for the format (`{ "name": {"id": "...", "char": "<PUA glyph>", "animated": false} }`). If the file is missing the bridge is simply a no-op. Generating the resource pack and the `emote_map.json` is handled server-side (see [WaveMotes-Server](https://github.com/CodeW4VE/WaveMotes-Server)).
 
-## How to set up
+## Setup
+
 This ChatBridge modification only needs to be executed as the `discord_bot` instance.
-### Additional python libraries
+
+### Python libraries
+
 This implementation needs 2 extra python libraries to be installed, which are:
 * **[pillow](https://pypi.org/project/pillow/):** to modify a Minecraft skin image and convert it to a square profile picture with borders
 * **[imgbbpy](https://pypi.org/project/imgbbpy/):** only needed if you host the profile pictures on [imgbb](https://imgbb.com/) instead of your own web server (see `avatar_dir` below)
 
-### Extra config variables
+
+### Configuration
+
 The config file (`ChatBridge_discord.json`) needs some extra values, which are:
 * **webhook_url:** Obtained in discord server settings -> Integrations -> Webhooks
 * **avatar_dir** and **avatar_base_url:** where the profile pictures are hosted. `avatar_dir` is a directory the bot writes the `.png` files into, `avatar_base_url` is the public URL your web server serves that directory at (for example `/srv/avatars` and `https://example.com/avatars`). This is the recommended option: there is no upload quota and nothing leaves your machine.
 * **imgbb_key:** alternative to the two values above, obtained in [imgbb API](https://api.imgbb.com/) (needs an account, completely free without need of credit card). Beware that the free key is rate limited: once it starts answering `Rate limit reached`, no new player gets a profile picture until it resets. If neither option produces an image, the bot falls back to a plain head render from mc-heads.net.
-* **send_join_as_player:** Boolean to choose if join/leave messages are sent by the bot itself (like in the image above) or by the player, which looks like this:
+* **send_join_as_player:** `true` to send join and leave messages as the player, `false` to send them as the bot
 
-![send join as player](https://cdn.discordapp.com/attachments/1199645472655151174/1200003359013355531/join_as_player_example.png?ex=65c49937&is=65b22437&hm=efe846df547ee5f105a6643698cffb587a45eb7c01254f7bd930b9f713752630&)
+### Example
 
-### JSON Example
 The first time the program is used with the command:
 ```
 python ChatBridge.pyz discord_bot
